@@ -32,15 +32,15 @@ Coberto por testes dedicados em `test/swagger-auth.e2e-spec.ts`:
 
 ## Por que o Swagger UI é carregado via CDN (jsdelivr), não estático local
 
-`SWAGGER_UI_CDN_BASE = https://cdn.jsdelivr.net/npm/swagger-ui-dist@5.32.8` (constante `SWAGGER_UI_VERSION` em `src/app.setup.ts`). A versão deveria bater com a que o `@nestjs/swagger` instalado usa internamente (`node_modules/@nestjs/swagger/package.json`).
+`SWAGGER_UI_CDN_BASE = https://cdn.jsdelivr.net/npm/swagger-ui-dist@5.35.0` (constante `SWAGGER_UI_VERSION` em `src/app.setup.ts`). A versão deveria bater com a que o `@nestjs/swagger` instalado usa internamente (`node_modules/@nestjs/swagger/package.json`).
 
-> ⚠️ Hoje elas **não batem**: o `@nestjs/swagger` 12.1.3 usa o `swagger-ui-dist` **5.35.0**, e o código ainda aponta para o 5.32.8. O `/docs` continua funcionando, mas a UI carregada é mais antiga que a do pacote. Ao atualizar a constante, atualize também a exceção do CSP, que usa a mesma URL. Ver [Débito Técnico e Divergências](Débito-Técnico-e-Divergências).
+Um teste e2e compara a constante com a versão do `swagger-ui-dist` resolvida a partir do `@nestjs/swagger` instalado. Quando o Dependabot atualizar o `@nestjs/swagger` para outra versão do Swagger UI, o CI falha até a constante ser atualizada.
 
 Motivo: a hospedagem serverless (Vercel) **não serve os assets estáticos do Swagger UI corretamente** — `/docs` carregava o HTML, mas `swagger-ui-bundle.js`/`swagger-ui.css` davam 404 e a página ficava em branco. A correção foi servir esses assets via CDN em vez de estático local (`customCssUrl`/`customJs`/`customfavIcon` no `SwaggerModule.setup`).
 
-Isso exige uma exceção pontual no CSP do Helmet (ver [Arquitetura](Arquitetura)): `script-src`/`img-src` liberam especificamente `cdn.jsdelivr.net`, mantendo o resto do CSP no default restrito.
+Isso exige uma exceção pontual no CSP do Helmet (ver [Arquitetura](Arquitetura)): `script-src`/`img-src` liberam especificamente a pasta `https://cdn.jsdelivr.net/npm/swagger-ui-dist@<versão>/` (com barra final), mantendo o resto do CSP no default restrito. Sem a barra final, o CSP libera só a URL exata e bloqueia os scripts, e o `/docs` fica em branco (bug corrigido na v0.0.4).
 
-Um teste de regressão (`test/swagger-auth.e2e-spec.ts`) trava que `/docs` continua apontando pro CDN e **não** contém `href="./swagger-ui.css"` (o caminho estático que quebra em produção) — se alguém reverter esse fix sem querer, o CI pega.
+Um teste de regressão (`test/swagger-auth.e2e-spec.ts`) trava que `/docs` continua apontando pro CDN e **não** contém `href="./swagger-ui.css"` (o caminho estático que quebra em produção) — se alguém reverter esse fix sem querer, o CI pega. Outro teste confere que o CSP libera cada asset do CDN que o HTML de `/docs` carrega.
 
 ## Usando o `/docs-json` para gerar um client tipado
 

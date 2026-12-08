@@ -4,31 +4,27 @@ Esta página existe porque documentar "o que o README diz" e documentar "o que o
 
 ## Em aberto
 
-### 1. Versão do Swagger UI no CDN desatualizada
-
-`src/app.setup.ts` fixa `SWAGGER_UI_VERSION = '5.32.8'`, e o comentário diz que ela precisa bater com a do `@nestjs/swagger`. O `@nestjs/swagger` 12.1.3 usa o `swagger-ui-dist` **5.35.0**. O `/docs` funciona, mas carrega uma UI mais antiga. Ao corrigir, a mesma URL aparece na exceção do CSP do Helmet. Ver [Swagger e OpenAPI](Swagger-e-OpenAPI).
-
-### 2. `/docs` aberto em produção
+### 1. `/docs` aberto em produção
 
 `SWAGGER_USER`/`SWAGGER_PASSWORD` não estão configuradas na Vercel, então a documentação de produção não pede autenticação. Item B10 da Sprint 8 em `SPRINT.md`.
 
-### 3. Rate limit só em memória
+### 2. Rate limit só em memória
 
 O `ThrottlerGuard` conta requisições na memória de cada instância serverless; o limite não é compartilhado entre instâncias. A proteção principal por IP no Firewall da Vercel está em discussão na [#39](https://github.com/cafebugado/backendeventos-public-api/issues/39).
 
-### 4. Sem timeout de query
+### 3. Sem timeout de query
 
 O pooler do Supabase ignora `statement_timeout` na connection string, e a aplicação não implementa timeout próprio. Ver [Configuração e Setup Local](Configuração-e-Setup-Local#nota-sobre-o-pooler-do-supabase-e-timeout).
 
-### 5. Lista de campos do frontend copiada à mão
+### 4. Lista de campos do frontend copiada à mão
 
 `FRONTEND_BASEEVENT_KEYS` em `test/contract.spec.ts` é uma cópia dos campos que o `EventCard` do frontend lê. Se o frontend passar a ler um campo novo, o teste não percebe sozinho. Ver [Testes e Qualidade](Testes-e-Qualidade#teste-de-contrato).
 
-### 6. Caminhos de máquina local em comentários e no Swagger
+### 5. Caminhos de máquina local em comentários e no Swagger
 
 Comentários de código, o `SPRINT.md` e a descrição do Swagger citam `E:\agendas_eventos` e `D:\backendeventos`, nomes de pastas locais de quem começou o projeto. Os repositórios equivalentes são [`cafebugado/eventos`](https://github.com/cafebugado/eventos) e [`cafebugado/eventosBackend`](https://github.com/cafebugado/eventosBackend). O README e esta wiki já usam os nomes dos repositórios.
 
-### 7. Versões fixadas de propósito (não atualizar sem análise)
+### 6. Versões fixadas de propósito (não atualizar sem análise)
 
 - **Prisma 6.19.3**: o Prisma 7 muda a configuração da conexão (driver adapter). Ver [Arquitetura](Arquitetura#nota-sobre-prisma-7).
 - **`chokidar` 5**: declarado só para alinhar o lock do npm 10 e do 11, e precisa acompanhar a versão do `@nestjs/cli`. O 6 quebrou o `npm ci` (#120). Liberar quando o `@nestjs/cli` usar o `@angular-devkit` 22.3+.
@@ -43,6 +39,7 @@ Comentários de código, o `SPRINT.md` e a descrição do Swagger citam `E:\agen
 - **[Resolvido em 08/12/2026]** *`SPRINT.md` não existia.* Ele existe na raiz e guarda o histórico das sprints.
 - **[Resolvido em 08/12/2026]** *Nenhum workflow de deploy versionado.* Confirmado: o deploy é pela integração nativa da Vercel com o GitHub. Ver [CI/CD e Deploy](CI-CD-e-Deploy#vercel).
 - **[Resolvido em 08/12/2026]** *`GET /events/:eventoId/tags` respondia 500 com slug.* A rota passou a ser `/events/:slugOrId/tags` e aceita slug ou UUID (#127, v0.0.3).
+- **[Resolvido em 08/12/2026]** *Versão do Swagger UI no CDN desatualizada (5.32.8), e `/docs` em branco em produção.* A constante passou a 5.35.0, a mesma do `swagger-ui-dist` do `@nestjs/swagger`. As fontes do CSP agora terminam em `/`: sem a barra, o CSP só liberava a URL exata da pasta e bloqueava os scripts do CDN, o que deixava o `/docs` de produção em branco (`SwaggerUIBundle is not defined`). Dois testes e2e travam a versão e o CSP (#148, v0.0.4).
 
 ## O que **não** é divergência, apesar de parecer
 

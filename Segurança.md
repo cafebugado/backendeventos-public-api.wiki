@@ -14,11 +14,11 @@ Essa é a diferença estrutural em relação à API Python ([`eventosBackend`](h
 Configurado em `src/app.setup.ts`. Usa os defaults do Helmet (já bem restritivos) com uma exceção pontual no CSP:
 
 ```
-script-src: 'self' https://cdn.jsdelivr.net/npm/swagger-ui-dist@5.32.8
-img-src:    'self' data: https://cdn.jsdelivr.net/npm/swagger-ui-dist@5.32.8
+script-src: 'self' https://cdn.jsdelivr.net/npm/swagger-ui-dist@5.35.0/
+img-src:    'self' data: https://cdn.jsdelivr.net/npm/swagger-ui-dist@5.35.0/
 ```
 
-Necessária apenas porque o Swagger UI é servido via CDN (ver [Swagger e OpenAPI](Swagger-e-OpenAPI)). Todo o resto do CSP permanece no default do Helmet. As respostas também são comprimidas (`compression`, gzip quando o cliente aceita).
+Necessária apenas porque o Swagger UI é servido via CDN (ver [Swagger e OpenAPI](Swagger-e-OpenAPI)). A **barra final** é obrigatória: no CSP, uma fonte com caminho sem barra libera só aquela URL exata, e os arquivos da pasta (`swagger-ui-bundle.js` etc.) seriam bloqueados. Todo o resto do CSP permanece no default do Helmet. As respostas também são comprimidas (`compression`, gzip quando o cliente aceita).
 
 ## CORS
 
