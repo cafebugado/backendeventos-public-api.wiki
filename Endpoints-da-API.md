@@ -1,8 +1,18 @@
 # Endpoints da API
 
-Base URL local: `http://localhost:3000`. Todas as rotas são `GET` — esta API não implementa nenhum verbo de escrita.
+Base URL local: `http://localhost:3000`. Produção: `https://v3.api.eventoscafebugado.cafebugado.com.br`. Todas as rotas são `GET`: esta API não implementa nenhum verbo de escrita. As rotas não têm prefixo (`/api`, `/v1`).
 
-Todas as respostas de listagem/detalhe passam pelo `CacheControlInterceptor`, que define `Cache-Control: public, max-age=30, stale-while-revalidate=120` (não se aplica a `/health`). Ver [Segurança](Segurança) para rate limiting, CORS e validação global.
+## Cache HTTP
+
+As rotas de dados passam pelo `CacheControlInterceptor`, que responde com `Cache-Control: public, max-age=<fresco>, stale-while-revalidate=<janela>`, aproveitado pela CDN da Vercel. A janela é declarada por controller ou por rota com `@CacheTtl(...)`, usando os valores de `src/common/constants/cache-ttl.ts`:
+
+| Janela | `max-age` | `stale-while-revalidate` | Rotas |
+|---|---|---|---|
+| `events` | 60s | 300s | listagens, detalhe, tags do evento e recomendações |
+| `reference` | 300s | 3600s | `/tags`, `/events/tags-map`, `/contributors`, `/gallery/albums/public`, `/events/stats/public` |
+| `default` | 30s | 120s | rota cacheável sem `@CacheTtl` |
+
+`/health` não é cacheada. Ver [Segurança](Segurança) para rate limiting, CORS e validação global.
 
 Esta página documenta contrato, regras de negócio e casos de erro **complementando** o Swagger (ver [Swagger e OpenAPI](Swagger-e-OpenAPI)) — o Swagger é a fonte interativa e sempre atualizada de schemas; aqui o foco é o *porquê* de cada endpoint.
 
@@ -57,6 +67,14 @@ Eventos com `status = 'publicado'`, ordenados por `created_at DESC`.
 
 `whitelist: true` + `forbidNonWhitelisted: true` no `ValidationPipe` global significa que **qualquer query param não reconhecido gera 400**, não é ignorado silenciosamente.
 
+### `GET /events/upcoming`
+
+Eventos publicados com data de **hoje em diante** (fuso de Brasília), ordenados por data e horário. Feito para a página `/eventos` do frontend buscar tudo numa chamada só (#34).
+
+**Query** (`ListUpcomingQueryDto`): `limit` (int, `1`–`500`, se omitido usa o teto de 500, `UPCOMING_LIST_LIMIT`) e `offset` (`>= 0`, default `0`).
+
+**200** → array de `EventPublicResponseDto`, o mesmo DTO completo de `/events/published`. Eventos com `data_evento` fora do formato `DD/MM/YYYY` são ignorados.
+
 ### `GET /events/featured`
 
 Os últimos eventos cadastrados (`status = 'publicado'`, `created_at DESC`).
@@ -84,26 +102,24 @@ Endpoint **agregado**: evento (mesmo DTO de `/events/slug/:slugOrId`) + tags, nu
 ```
 
 - **404** se o evento não existe ou não está publicado.
-- **Falha isolada** na busca de tags **não derruba a resposta**: se `tagRepository.findTagsForEvento` lançar, o erro é logado (`this.logger.error`) e a resposta volta com `tags: []` em vez de propagar 500. Este endpoint **não substitui** os endpoints individuais (`/events/slug/:slugOrId` e `/events/:eventoId/tags` continuam existindo separadamente).
+- **Falha isolada** na busca de tags **não derruba a resposta**: se `tagRepository.findTagsForEvento` lançar, o erro é logado (`this.logger.error`) e a resposta volta com `tags: []` em vez de propagar 500. Este endpoint **não substitui** os endpoints individuais (`/events/slug/:slugOrId` e `/events/:slugOrId/tags` continuam existindo separadamente).
 
 ### `GET /events/stats/public`
 
-**200** → `{ "totalEventos": number }` — contagem de eventos com `status = 'publicado'`.
+**200** → `{ "totalEventos": number }`: contagem de eventos com `status = 'publicado'`. Usado na página `/sobre` do frontend.
 
-> Este endpoint existe no código (`EventsController.findStats`) mas **não aparece na tabela de endpoints do README** do repositório — ver [Débito Técnico e Divergências](Débito-Técnico-e-Divergências).
+### `GET /events/:slugOrId/tags`
 
-### `GET /events/:eventoId/tags`
+Tags de um evento específico, ordenadas por `nome`. O evento é buscado por `slug` **ou** por `id` (UUID), como em `/events/slug/:slugOrId`. Até a v0.0.2 a rota só aceitava UUID e respondia 500 para slug (#127, corrigido na v0.0.3).
 
-Tags de um evento específico, ordenadas por `nome`.
-
-- **404** se o evento não existir ou não estiver publicado (mesmo padrão de `/events/slug/:slugOrId` — a rota primeiro confirma que o evento existe e está publicado antes de buscar as tags).
+- **404** se o evento não existir ou não estiver publicado. A rota resolve o evento primeiro e usa o UUID encontrado para buscar as tags.
 - **200** → array de `TagResponseDto` (`id, nome, cor`).
 
 ### `GET /events/:id/recommended`
 
 Até `limit` (`1`–`10`, default `3`, validado via `ParseOptionalIntPipe` — **não** um DTO com `class-validator`, decisão deliberada: o pipe só faz parse, o clamp de intervalo acontece na camada de negócio do service) eventos **publicados e futuros**, excluindo o próprio evento.
 
-**Algoritmo de ranking** (replica `evento_service.py:get_recommended_events` da API privada — ranking suave, não filtro rígido com fallback manual):
+**Algoritmo de ranking** (replica `evento_service.py:get_recommended_events` da API Python — ranking suave, não filtro rígido com fallback manual):
 
 1. **Tag em comum** com o evento atual vence.
 2. Entre os que empatam no critério acima, **mesma semana ISO-8601** do evento atual vence.
@@ -186,14 +202,20 @@ Todo erro HTTP passa pelo `HttpExceptionFilter` global e sai neste envelope:
 ```jsonc
 {
   "statusCode": 404,
-  "timestamp": "2026-08-31T12:00:00.000Z",
+  "timestamp": "2026-12-08T23:00:25.561Z",
   "path": "/events/slug/evento-inexistente",
-  "message": "Evento 'evento-inexistente' não encontrado"
-  // ou, em erros de validação (400): message é um array de strings do class-validator
+  "message": {
+    "message": "Evento 'evento-inexistente' não encontrado",
+    // em erros de validação (400), este campo é um array de strings do class-validator
+    "error": "Not Found",
+    "statusCode": 404
+  }
 }
 ```
 
-Erros `5xx` são logados no servidor com stack trace; erros `4xx` não.
+Para exceções HTTP, `message` traz o **corpo inteiro** da exceção do Nest (`exception.getResponse()`), por isso aparece como objeto. Só em erro não tratado (500) ele vem como texto: `"Internal server error"`. Erros `5xx` são logados no servidor com stack trace; erros `4xx` não.
+
+Acima de 60 requisições por minuto por IP, a resposta é **429** com o header `Retry-After`.
 
 ## Tabela-resumo
 
@@ -201,11 +223,12 @@ Erros `5xx` são logados no servidor com stack trace; erros `4xx` não.
 |---|---|---|---|
 | `GET` | `/health` | não (503 em falha) | — |
 | `GET` | `/events/published` | não | `limit` 1–100 (default teto 100), `offset` |
+| `GET` | `/events/upcoming` | não | `limit` 1–500 (default teto 500), `offset` |
 | `GET` | `/events/featured` | não | `limit` 1–10 (default 3) |
 | `GET` | `/events/slug/:slugOrId` | sim | — |
 | `GET` | `/events/slug/:slugOrId/detail` | sim | — |
 | `GET` | `/events/stats/public` | não | — |
-| `GET` | `/events/:eventoId/tags` | sim | — |
+| `GET` | `/events/:slugOrId/tags` | sim | — |
 | `GET` | `/events/:id/recommended` | sim | `limit` 1–10 (default 3) |
 | `GET` | `/tags` | não | teto 100 |
 | `GET` | `/events/tags-map` | não | — |

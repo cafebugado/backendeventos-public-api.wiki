@@ -30,7 +30,7 @@ PrismaService → Postgres (Supabase), role somente-leitura
 DTO de resposta (class-transformer / @ApiProperty) ── nunca a entidade Prisma crua
    │
    ▼
-LoggingInterceptor + CacheControlInterceptor (por controller)
+LoggingInterceptor (global) + CacheControlInterceptor (por controller)
    │
    ▼
 HttpExceptionFilter (global, formata erros)
@@ -61,11 +61,13 @@ src/
 ├── common/
 │   ├── filters/http-exception.filter.ts     # formata toda exceção HTTP num envelope JSON padrão
 │   ├── interceptors/logging.interceptor.ts   # loga método+rota+duração com um requestId por requisição
-│   ├── interceptors/cache-control.interceptor.ts  # injeta Cache-Control em respostas de listagem
+│   ├── interceptors/cache-control.interceptor.ts  # injeta Cache-Control conforme a janela de @CacheTtl da rota
+│   ├── decorators/cache-ttl.decorator.ts     # @CacheTtl(...): declara a janela de cache por controller ou por rota
 │   ├── pipes/parse-optional-int.pipe.ts      # parse de int opcional fora de um DTO completo
 │   ├── middleware/swagger-basic-auth.middleware.ts  # Basic Auth manual (sem dependência externa) para /docs
-│   ├── constants/pagination.ts                # SAFE_LIST_LIMIT = 100
-│   └── utils/event-date.util.ts                # parse de "DD/MM/YYYY" e cálculo de semana ISO
+│   ├── constants/pagination.ts                # SAFE_LIST_LIMIT = 100, UPCOMING_LIST_LIMIT = 500, RECOMMENDATION_CANDIDATES_LIMIT = 1000
+│   ├── constants/cache-ttl.ts                 # janelas de cache: default, events, reference
+│   └── utils/event-date.util.ts                # parse de "DD/MM/YYYY", fuso de Brasília e semana ISO
 └── modules/
     ├── health/
     ├── events/
@@ -111,17 +113,26 @@ Dois detalhes de infraestrutura HTTP que só existem aqui:
 - **`trust proxy: 1`** — sem isso, `req.ip` seria sempre o IP do load balancer da hospedagem, e o `ThrottlerGuard` (rate limit) acabaria limitando a API inteira como se fosse um único cliente, em vez de por IP real. `1` confia só no hop imediato à frente (o proxy da própria hospedagem), o que evita que um `X-Forwarded-For` forjado por um cliente malicioso mais além na cadeia seja aceito.
 - **CSP do Helmet libera só `cdn.jsdelivr.net`** em `script-src`/`img-src` — necessário porque o Swagger UI é servido via CDN (ver [Swagger e OpenAPI](Swagger-e-OpenAPI)), o resto do CSP fica no default restrito do Helmet.
 
-## Independência de `backendeventos` (a API privada)
+## NestJS 12 (ESM) num projeto CommonJS
 
-Este repositório **não importa nenhum arquivo, pacote ou configuração** da API privada (Python/FastAPI, CRUD + RBAC completo). A única coisa compartilhada entre os dois projetos é o Postgres do Supabase (schema `public`), acessado com **credenciais diferentes**:
+Os pacotes do NestJS 12 são publicados **só em ESM**, mas o projeto continua em **CommonJS**. Em runtime isso funciona porque o Node carrega ESM via `require()` a partir do **22.12** (por isso `engines.node >= 22.12.0`). Consequências práticas:
+
+- **Testes em Vitest, não Jest**: o Jest não consegue carregar os pacotes ESM a partir de um projeto CommonJS (#88). O Vitest compila com SWC (`unplugin-swc`), porque o esbuild padrão dele não emite os metadados de decorators de que a injeção de dependências do Nest precisa.
+- **Vercel**: lá o `require(esm)` vem desligado. Sem `NODE_OPTIONS=--experimental-require-module`, a API cai no boot com `ERR_REQUIRE_ESM`. Local e CI não pegam isso; para reproduzir: `npm run build && node --no-experimental-require-module dist/main`.
+
+## Independência da API Python (`eventosBackend`)
+
+Este repositório **não importa nenhum arquivo, pacote ou configuração** da API Python ([`cafebugado/eventosBackend`](https://github.com/cafebugado/eventosBackend), FastAPI, CRUD + RBAC completo). A única coisa compartilhada entre os dois projetos é o Postgres do Supabase (schema `public`), acessado com **credenciais diferentes**:
 
 | | Credencial | Pode escrever? |
 |---|---|---|
-| API privada (FastAPI) | privilegiada, bypassa RLS | sim — CRUD completo |
+| API Python (FastAPI) | privilegiada, bypassa RLS | sim — CRUD completo |
 | Esta API (NestJS) | `public_api_readonly` | não — só `GRANT SELECT` |
 
-O `schema.prisma` deste projeto foi escrito à mão a partir dos models SQLAlchemy da API privada e depois **validado campo a campo contra o banco real** via `information_schema.columns`/`pg_constraint` (não veio de um `prisma db pull` automático — a role somente-leitura não tem acesso a `auth.*`, necessário para resolver a FK de `audit_log`). Isso já revelou divergências reais entre o model SQLAlchemy e o banco de produção (ver comentários em `prisma/schema.prisma`, por exemplo `periodo` é `NOT NULL` no banco real mas o SQLAlchemy sugeria nullable, e o inverso para `status`) — o **banco é sempre a fonte de verdade** nesses casos, não o model Python.
+O `schema.prisma` deste projeto foi escrito à mão a partir dos models SQLAlchemy da API Python e depois **validado campo a campo contra o banco real** via `information_schema.columns`/`pg_constraint` (não veio de um `prisma db pull` automático — a role somente-leitura não tem acesso a `auth.*`, necessário para resolver a FK de `audit_log`). Isso já revelou divergências reais entre o model SQLAlchemy e o banco de produção (ver comentários em `prisma/schema.prisma`, por exemplo `periodo` é `NOT NULL` no banco real mas o SQLAlchemy sugeria nullable, e o inverso para `status`) — o **banco é sempre a fonte de verdade** nesses casos, não o model Python.
 
 ## Nota sobre Prisma 7
 
-O Prisma 7 removeu o suporte a `url`/`directUrl` diretamente no bloco `datasource` do `schema.prisma` — a conexão passa a ser configurada via um `prisma.config.ts` novo, e o `PrismaClient` passa a exigir um "driver adapter" explícito (`@prisma/adapter-pg`). Isso é uma mudança arquitetural grande e, à época deste projeto, pouco madura/documentada em produção. Para manter o padrão clássico (`url`/`directUrl` inline no schema, como o pooler + conexão direta do Supabase recomenda) com o mínimo de risco, o projeto está fixado em `prisma@6.19.3` (`--save-exact`, sem `^`) — e o Dependabot está configurado para **nunca** propor o salto de major (ver `.github/dependabot.yml`). Reavaliar só quando o modelo de driver-adapter estiver mais maduro.
+O Prisma 7 removeu o suporte a `url`/`directUrl` diretamente no bloco `datasource` do `schema.prisma` — a conexão passa a ser configurada via um `prisma.config.ts` novo, e o `PrismaClient` passa a exigir um "driver adapter" explícito (`@prisma/adapter-pg`). Isso é uma mudança arquitetural grande e, à época deste projeto, pouco madura/documentada em produção. Para manter o padrão clássico (`url`/`directUrl` inline no schema, como o pooler + conexão direta do Supabase recomenda) com o mínimo de risco, o projeto está fixado em `prisma@6.19.3` (`--save-exact`, sem `^`) — e o Dependabot está configurado para **nunca** propor o salto de major de `prisma`/`@prisma/client` (ver `.github/dependabot.yml`). Reavaliar só quando o modelo de driver-adapter estiver mais maduro.
+
+O mesmo `schema.prisma` gera o schema do banco local do Docker (`docker/postgres/init/01-schema.sql`, via `npm run db:schema`). O job `db-schema` do CI confere se os dois estão em dia. Ver [Configuração e Setup Local](Configuração-e-Setup-Local).

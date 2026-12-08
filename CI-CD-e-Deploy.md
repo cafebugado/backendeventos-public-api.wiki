@@ -2,49 +2,102 @@
 
 ## Modelo de branches
 
-Duas branches de longa duração (ver [Contribuindo](Contribuindo) para o fluxo completo de PR):
+Duas branches de longa duração (ver [Contribuindo](Contribuindo) para o fluxo de PR):
 
-- **`production`** — reflete o que está (ou vai) para produção. **Protegida**: só aceita PR vindo de `development` ou de `hotfix/*`; push direto bloqueado.
-- **`development`** — branch de integração do dia a dia. Push direto também bloqueado; toda mudança entra via PR.
+- **`development`**: integração do dia a dia. Push direto bloqueado; toda mudança entra via PR, **por squash**, com 1 aprovação.
+- **`production`**: branch padrão do repositório, reflete produção. Só aceita PR vindo de `development` ou de `hotfix/*`, **por merge commit** (nunca squash), com aprovação do CODEOWNER.
 
-## Workflow `CI` (`.github/workflows/ci.yml`)
+Fluxo normal: `feat/*` → `development` (squash) → **promoção** `development` → `production` (merge commit) → release → PR automático de **sincronização** `production` → `development` (merge commit).
 
-Dispara em todo `pull_request` e `push` para `production`/`development`. 4 jobs em **paralelo** (não sequenciais):
+> Por que merge commit na promoção: squash quebra o parentesco entre as branches, e a promoção seguinte vem com conflito ou commits repetidos. Já aconteceu (#2, #50).
 
-```
-┌────────┐  ┌────────┐  ┌─────────────┐  ┌────────────┐
-│  lint  │  │ build  │  │ unit-tests  │  │  e2e-tests │
-└────────┘  └───────┘  └─────────────┘  └────────────┘
-```
+## Workflows
 
-Todos rodam em `ubuntu-latest`, Node 22.x, com `npx prisma generate` antes do passo específico (o Prisma Client precisa existir para o TypeScript compilar/rodar, mesmo em lint). Detalhes de cada job em [Testes e Qualidade](Testes-e-Qualidade#o-que-o-ci-valida-em-cada-prpush).
+| Workflow | Arquivo | Quando roda | O que faz |
+|---|---|---|---|
+| `CI` | `ci.yml` | PR e push para `development`/`production` | lint, build, testes, schema, smoke e release. Ver [Testes e Qualidade](Testes-e-Qualidade#o-que-o-ci-valida-em-cada-prpush). |
+| `PR title` | `pr-title.yml` | todo PR (`pull_request`) | Valida o título em Conventional Commits, porque o título vira a mensagem do commit de squash e define a versão. |
+| `Verify PR Source Branch` | `verify-pr-source.yml` | PR para `production` | Bloqueia se a origem não for `development` ou `hotfix/*`. |
+| `CodeQL` | `codeql.yml` | PR/push e segunda-feira 03:30 UTC | Análise estática de segurança; não bloqueia, gera alertas na aba Security. |
+| `Discord` | `discord-notify.yml` | issues, PRs (`pull_request_target`), reviews, CI, deploys, push, release | Notificações da equipe no Discord. Ver abaixo. |
+| `Discord · Health` | `discord-health.yml` | a cada 5 min | Checa `/health` de produção e desenvolvimento e avisa quando o estado muda. |
+| `Discord · Resumo semanal` | `discord-weekly.yml` | segunda 12:00 UTC (09:00 de Brasília) | Resumo da semana no `#api-geral`. |
 
-`concurrency` cancela execuções antigas do mesmo PR/branch quando chega um push novo (`cancel-in-progress: true`) — evita gastar minutos de CI num commit já obsoleto.
+### `pull_request_target` bloqueado por padrão
 
-## Workflow `Verify PR Source Branch` (`.github/workflows/verify-pr-source.yml`)
+Desde **02/12/2026**, o GitHub bloqueia `pull_request_target` em repositórios públicos que não têm uma política de eventos do Actions; o run falha com *startup failure*. Por isso:
 
-Roda **só** em PRs com destino `production`. Bloqueia o merge se o PR não vier de `development` ou de uma branch `hotfix/*` — reforça em automação a mesma regra que a proteção de branch já descreve, com uma mensagem de erro explicativa (`::error::`) caso falhe.
+- o `PR title` usa `pull_request` (só lê o título, não precisa de secrets) (#136);
+- o `Discord` continua em `pull_request_target`, porque precisa dos secrets dos webhooks também em PRs do Dependabot. Ele foi liberado pela política **`permite-pull-request-target-discord`** (Settings → Actions → Policies), ativa, com alvo só em `.github/workflows/discord-notify.yml` e **sem** restrição de atores. O workflow nunca faz checkout do código do PR.
 
-## Workflow `CodeQL` (`.github/workflows/codeql.yml`)
+Não crie workflow novo com `pull_request_target`. Se for indispensável, inclua o arquivo numa política do Actions.
 
-Análise estática de segurança (`javascript-typescript`), em todo push/PR para `production`/`development` e **semanalmente** (segunda-feira, 03:30 UTC — 00:30 horário de Brasília padrão). **Não bloqueia** PRs; gera alertas na aba **Security** do repositório.
+## Releases
 
-## Dependabot (`.github/dependabot.yml`)
+Geradas pelo [semantic-release](https://semantic-release.gitbook.io/) no job `release` do CI (configuração em `.releaserc.json`), só em push e depois de todos os outros jobs passarem.
 
-Duas frentes, ambas com PR semanal (segunda-feira) para a branch `development`:
+| Branch | Tipo | Exemplo |
+|---|---|---|
+| `development` | pré-release | `v0.0.3-dev.1` |
+| `production` | release estável (latest) | `v0.0.3` |
 
-- **npm**: dependências de produção e desenvolvimento (agrupa dev-dependencies num único PR). **Ignora explicitamente** saltos de major em `prisma`/`@prisma/client` — decisão deliberada do time, ver a nota sobre Prisma 7 em [Arquitetura](Arquitetura#nota-sobre-prisma-7). Patches/minors dentro do 6.x continuam liberados.
-- **github-actions**: versões das actions usadas nos workflows.
+- `feat` → minor; `fix`/`perf` → patch; `BREAKING CHANGE` → minor (regra do `.releaserc.json` enquanto estamos em `0.x`); só `chore`/`docs`/`test`/`ci`/`style`/`refactor`/`build` → **nenhuma release**.
+- As notas saem em português, agrupadas por tipo, na página da release e no Discord. Não há `CHANGELOG.md` commitado.
+- O `lint` roda `npm run check:release-notes` em todo PR, para pegar antes uma atualização incompatível das ferramentas de release.
+- O job usa o token do GitHub App **`cafe-bugado-release-api`**, para que a release publicada dispare o workflow do Discord e o PR de sincronização rode o CI (ações feitas com o `GITHUB_TOKEN` não disparam outros workflows).
+
+### Sincronização `production` → `development`
+
+A tag da release estável fica no merge commit da `production`, que não existe na `development`. Depois de cada release estável, o job `release` abre automaticamente o PR **"chore: sincroniza production em development (vX.Y.Z)"** (só se a `production` tiver commits que a `development` não tem e não houver outro aberto). Ele não muda arquivos, só junta os históricos. **Faça o merge com merge commit**: com squash a tag não entra no histórico da `development`, e as pré-releases seguintes calculam a versão errada.
+
+## Dependabot
+
+Configuração em `.github/dependabot.yml`. **O Dependabot lê esse arquivo da branch padrão (`production`)**: uma mudança só vale depois de promovida.
+
+- **npm** e **github-actions**, toda segunda-feira, com PRs para a `development`.
+- **`cooldown` de 7 dias**: só propõe versões publicadas há pelo menos uma semana (pacotes comprometidos costumam ser retirados do npm nos primeiros dias).
+- **Grupos**: `nestjs` (todos os `@nestjs/*` juntos, porque exigem a mesma major), `eslint` (ESLint, `@eslint/*`, `typescript-eslint` e plugins) e `dev-dependencies` (só minor/patch; majors vêm em PRs individuais).
+- **Ignorados**: `typescript` a partir da 7; majors de `@types/node` (acompanha o Node 22), `prisma` e `@prisma/client` (fixado no 6.x); `conventional-changelog-conventionalcommits` a partir da 10 (quebra as notas de release); majors do `chokidar` (precisa acompanhar a versão do `@nestjs/cli`, ver o README).
+- **Alertas e security updates** ligados. Os PRs de segurança **sempre** têm a `production` como base (ignoram o `target-branch`) e falham no `verify-pr-source`. Quando um aparecer, troque a base: `gh pr edit <n> --base development`, e siga o fluxo normal.
+- Os PRs do Dependabot também precisam de 1 aprovação na `development`. Se um PR estiver só atrás da `development` (sem conflito), atualize a branch com `gh pr update-branch <n>`; o Dependabot só refaz sozinho os PRs com conflito.
 
 ## `CODEOWNERS`
 
-Hoje um único responsável pelo repositório inteiro (`* @darioreisjr`), com "Require review from Code Owners" ativo na proteção da branch `production` — o merge fica bloqueado até essa aprovação. O arquivo já documenta o padrão para quando o time crescer (regras por pasta, com a mais específica vencendo por ser a última a casar).
+Hoje um único responsável pelo repositório inteiro (`* @darioreisjr`), com "Require review from Code Owners" na proteção da `production`: o merge fica bloqueado até essa aprovação. O arquivo documenta o padrão para quando o time crescer (regras por pasta, valendo a última que casar).
 
-## Deploy
+## Vercel
 
-A aplicação roda em ambiente **serverless** (comentários no código e nos testes confirmam **Vercel** — ver a nota sobre assets estáticos do Swagger UI em [Swagger e OpenAPI](Swagger-e-OpenAPI#por-que-o-swagger-ui-é-carregado-via-cdn-jsdelivr-não-estático-local)). Duas implicações diretas disso já resolvidas no código:
+O deploy é feito pela **integração nativa da Vercel com o GitHub** (time `cafe-bugados-projects`). Não há `vercel.json` nem step de deploy nos workflows.
 
-- **Assets estáticos do Swagger UI não são servidos corretamente** pela Vercel — resolvido servindo-os via CDN (jsdelivr) em vez de estático local.
-- `DATABASE_URL` usa o **pooler transacional** do Supabase (porta `6543`, `pgbouncer=true&connection_limit=1`) — modo recomendado para ambientes serverless, onde cada invocação pode abrir uma conexão nova; `DIRECT_URL` (porta `5432`) é usada só por tooling (`prisma db pull`/`migrate`), nunca pela aplicação em runtime.
+| Ambiente | Branch | Endereço |
+|---|---|---|
+| Production | `production` | <https://v3.api.eventoscafebugado.cafebugado.com.br> (domínio próprio) |
+| Preview de desenvolvimento | `development` | `backendeventos-public-api-git-development-cafe-bugados-projects.vercel.app` |
+| Preview de PR | cada PR | sem credencial de banco, **responde 500 de propósito** |
 
-> Nota: não há, no snapshot de código analisado, um workflow de GitHub Actions dedicado a *deploy* (ex.: `vercel deploy` num step de CI) — o deploy provavelmente acontece via integração nativa da Vercel com o repositório GitHub (deploy automático em push), fora dos workflows versionados aqui. Se houver um passo de deploy manual ou uma configuração adicional (ex.: `vercel.json`), documente-o nesta página.
+O endereço curto `backendeventos-public-api.vercel.app` **não é deste projeto**.
+
+### Variáveis de ambiente
+
+| Variável | Production | Preview (só `development`) | Por quê |
+|---|---|---|---|
+| `DATABASE_URL` | ✅ | ✅ | Pooler do Supabase (porta `6543`, `pgbouncer=true&connection_limit=1`), role `public_api_readonly` |
+| `DIRECT_URL` | ✅ | ✅ | Obrigatória na validação de env |
+| `CORS_ORIGINS` | ✅ | ✅ | Obrigatória na validação de env |
+| `NODE_OPTIONS` = `--experimental-require-module` | ✅ | ✅ | **NestJS 12 é ESM-only**: sem ela, `ERR_REQUIRE_ESM` no boot e 500 em todas as rotas |
+| `SWAGGER_USER` / `SWAGGER_PASSWORD` | opcional | opcional | Basic Auth no `/docs` |
+
+- **Variável nova:** cadastre em **Production** e no **Preview da `development`**, senão o ambiente de desenvolvimento cai (#84).
+- **Previews de PR não recebem credencial**: o código de um PR não deve ter acesso ao banco. PRs são validados contra um Postgres real pelo job `smoke-local`.
+- **Antes de promover algo que muda o runtime** (Node, framework, formato de módulo), confira o deploy da `development`: é o único ambiente com as restrições reais da Vercel.
+- Assets estáticos do Swagger UI não são servidos pela Vercel; por isso vêm de CDN (ver [Swagger e OpenAPI](Swagger-e-OpenAPI)).
+
+### Depois de uma promoção
+
+1. Acompanhe o `CI` da `production` (inclui o `release`).
+2. Confira o deploy de Production e chame, no domínio próprio, `/health`, `/events/published` e `/docs` (todas devem responder 200).
+3. Se saiu release estável, faça o merge do PR de sincronização com merge commit.
+
+## Discord
+
+As notificações vão para os canais da equipe **Eventos API Pública** (`#api-tarefas`, `#api-prs`, `#api-github`, `#api-deploys`, `#api-alertas`, `#api-geral`). Configuração (variável `DISCORD_CONFIG`, secrets `DISCORD_WEBHOOKS` e `DISCORD_BOT_TOKEN`, também cadastrados como Dependabot secrets) e detalhes de cada canal em [`.github/discord/README.md`](https://github.com/cafebugado/backendeventos-public-api/blob/development/.github/discord/README.md).

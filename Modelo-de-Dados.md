@@ -2,7 +2,7 @@
 
 Fonte: `prisma/schema.prisma`. Postgres do Supabase, schema `public`, acessado com a role somente-leitura `public_api_readonly`.
 
-Os models Prisma foram **escritos à mão** a partir dos models SQLAlchemy da API privada (`backendeventos`) e depois validados campo a campo contra o banco real via `information_schema.columns`/`pg_constraint` (a role somente-leitura não acessa `auth.*`, então um `prisma db pull` completo — que precisaria resolver a FK de `audit_log` para `auth.users` — ainda não roda). Onde o model SQLAlchemy divergia do banco real, **o banco venceu**; essas divergências estão documentadas como comentários no próprio schema e resumidas abaixo.
+Os models Prisma foram **escritos à mão** a partir dos models SQLAlchemy da API Python (`eventosBackend`) e depois validados campo a campo contra o banco real via `information_schema.columns`/`pg_constraint` (a role somente-leitura não acessa `auth.*`, então um `prisma db pull` completo — que precisaria resolver a FK de `audit_log` para `auth.users` — ainda não roda). Onde o model SQLAlchemy divergia do banco real, **o banco venceu**; essas divergências estão documentadas como comentários no próprio schema e resumidas abaixo.
 
 ## Diagrama de relacionamento (tabelas relevantes para esta API)
 
@@ -83,7 +83,11 @@ FKs físicas reais confirmadas via introspecção:
 `GaleriaFoto`: `id`, `album_id`, `url`, `storage_path?` (**nunca exposto** — path interno de storage), `legenda?`, `ordem?` (default `0`), `uploaded_by?`, `created_at?`.
 `Comunidade`: `id`, `nome`, `created_by?`, `created_at?`, `updated_at?`.
 
-> **Nota de divergência com o README**: o README do repositório descreve a galeria como "Sprint 5, ainda bloqueado por um GRANT manual de `auth.*` na role somente-leitura". O código atual (`GalleryModule`, `GET /gallery/albums/public`) está **implementado e coberto por testes de contrato** (`test/contract.spec.ts`) na branch `production`. Ver [Débito Técnico e Divergências](Débito-Técnico-e-Divergências).
+A galeria está em produção (`GET /gallery/albums/public`), coberta por testes de contrato (`test/contract.spec.ts`).
+
+## Banco local
+
+O schema do banco local do Docker (`docker/postgres/init/01-schema.sql`) é gerado a partir deste mesmo `schema.prisma` (`npm run db:schema`), e o job `db-schema` do CI confere se os dois estão em dia. Ao mudar o `schema.prisma`, regenere o arquivo e rode `npm run db:reset`. Ver [Configuração e Setup Local](Configuração-e-Setup-Local#banco-local-docker).
 
 ## `UserProfile` → tabela `user_profiles`
 

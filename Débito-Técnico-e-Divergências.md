@@ -1,47 +1,55 @@
 # Débito Técnico e Divergências
 
-Esta página existe porque documentar "o que o README diz" e documentar "o que o código faz" **não é a mesma coisa**, e um wiki que só repete o README envelhece junto com ele. Tudo abaixo foi verificado lendo o código-fonte real na branch `production` (commit `1021eb3`, 2026-08-31), não copiado de outra documentação.
+Esta página existe porque documentar "o que o README diz" e documentar "o que o código faz" **não é a mesma coisa**. Tudo abaixo foi verificado no código-fonte da branch `development` em **08/12/2026**.
 
-## 1. O README subestima a galeria — ela já está em produção
+## Em aberto
 
-O README descreve a galeria como "Sprint 5, ainda bloqueado por um GRANT manual de `auth.*` na role somente-leitura" (seção "Endpoints implementados"). Isso **não reflete o estado atual do código**:
+### 1. Versão do Swagger UI no CDN desatualizada
 
-- `GalleryModule` está implementado, registrado em `AppModule`.
-- `GET /gallery/albums/public` existe, funciona, e tem um `select` do Prisma que já lida com `evento`, `comunidade`, `fotos` e resolução de nomes via `UserProfile`.
-- Está **coberto por um bloco inteiro de teste de contrato** em `test/contract.spec.ts` (`GALLERY_ALBUM_CONTRACT_KEYS`, `GALLERY_FOTO_CONTRACT_KEYS`) — não é um rascunho experimental, é uma feature com contrato travado.
+`src/app.setup.ts` fixa `SWAGGER_UI_VERSION = '5.32.8'`, e o comentário diz que ela precisa bater com a do `@nestjs/swagger`. O `@nestjs/swagger` 12.1.3 usa o `swagger-ui-dist` **5.35.0**. O `/docs` funciona, mas carrega uma UI mais antiga. Ao corrigir, a mesma URL aparece na exceção do CSP do Helmet. Ver [Swagger e OpenAPI](Swagger-e-OpenAPI).
 
-**Risco prático**: qualquer pessoa que leia só o README (não o código) vai concluir que a galeria não está disponível e não vai documentá-la para o frontend, ou vai assumir que precisa negociar um `GRANT` que talvez já tenha sido feito. Recomendo atualizar a tabela de endpoints do README — ou, no mínimo, apontar aqui para este wiki como fonte mais atual.
+### 2. `/docs` aberto em produção
 
-## 2. Dois endpoints existem no código mas não aparecem na tabela do README
+`SWAGGER_USER`/`SWAGGER_PASSWORD` não estão configuradas na Vercel, então a documentação de produção não pede autenticação. Item B10 da Sprint 8 em `SPRINT.md`.
 
-| Endpoint | Onde está no código | No README? |
-|---|---|---|
-| `GET /events/stats/public` | `EventsController.findStats` | Não |
-| `GET /gallery/albums/public` | `GalleryController.findPublicAlbums` | Não (ver item 1) |
+### 3. Rate limit só em memória
 
-Ambos estão documentados em [Endpoints da API](Endpoints-da-API) neste wiki, com schema de resposta confirmado pelo DTO e (no caso da galeria) pelo teste de contrato.
+O `ThrottlerGuard` conta requisições na memória de cada instância serverless; o limite não é compartilhado entre instâncias. A proteção principal por IP no Firewall da Vercel está em discussão na [#39](https://github.com/cafebugado/backendeventos-public-api/issues/39).
 
-## 3. `prisma/setup-readonly-role.sql`, referenciado no README, não está no repositório
+### 4. Sem timeout de query
 
-O README instrui: *"crie a role dedicada somente-leitura no SQL Editor do seu projeto Supabase rodando `prisma/setup-readonly-role.sql`"*. No snapshot analisado, a pasta `prisma/` contém **só** `schema.prisma` — o script SQL não existe no repositório (nem em outro lugar do código-fonte).
+O pooler do Supabase ignora `statement_timeout` na connection string, e a aplicação não implementa timeout próprio. Ver [Configuração e Setup Local](Configuração-e-Setup-Local#nota-sobre-o-pooler-do-supabase-e-timeout).
 
-Hipóteses possíveis, sem confirmação: (a) o script foi criado localmente por quem fez o setup inicial e nunca commitado; (b) foi removido em algum momento sem atualizar o README; (c) vive em outro repositório/local não coberto por este clone. **Vale confirmar com quem tem acesso ao Supabase do projeto** antes de assumir que alguém consegue seguir esse passo do README hoje.
+### 5. Lista de campos do frontend copiada à mão
 
-## 4. `SPRINT.md`, referenciado no README, também não está no repositório
+`FRONTEND_BASEEVENT_KEYS` em `test/contract.spec.ts` é uma cópia dos campos que o `EventCard` do frontend lê. Se o frontend passar a ler um campo novo, o teste não percebe sozinho. Ver [Testes e Qualidade](Testes-e-Qualidade#teste-de-contrato).
 
-O README diz *"Veja `SPRINT.md` para o roadmap completo"*. Esse arquivo não existe no snapshot de código analisado. Mesma ressalva do item acima — pode ter sido movido para um board externo (ex.: GitHub Projects) sem atualizar a referência no README, ou nunca ter sido commitado.
+### 6. Caminhos de máquina local em comentários e no Swagger
 
-## 5. Nenhum workflow de deploy versionado no repositório
+Comentários de código, o `SPRINT.md` e a descrição do Swagger citam `E:\agendas_eventos` e `D:\backendeventos`, nomes de pastas locais de quem começou o projeto. Os repositórios equivalentes são [`cafebugado/eventos`](https://github.com/cafebugado/eventos) e [`cafebugado/eventosBackend`](https://github.com/cafebugado/eventosBackend). O README e esta wiki já usam os nomes dos repositórios.
 
-Comentários no código (nota sobre assets estáticos do Swagger UI) confirmam hospedagem em Vercel, mas não há `vercel.json` nem um step de deploy em `.github/workflows/`. Provavelmente é deploy automático via integração nativa Vercel↔GitHub (fora do controle de versão), mas isso é inferência, não algo confirmado no código — vale checar as configurações do projeto na Vercel diretamente.
+### 7. Versões fixadas de propósito (não atualizar sem análise)
+
+- **Prisma 6.19.3**: o Prisma 7 muda a configuração da conexão (driver adapter). Ver [Arquitetura](Arquitetura#nota-sobre-prisma-7).
+- **`chokidar` 5**: declarado só para alinhar o lock do npm 10 e do 11, e precisa acompanhar a versão do `@nestjs/cli`. O 6 quebrou o `npm ci` (#120). Liberar quando o `@nestjs/cli` usar o `@angular-devkit` 22.3+.
+- **TypeScript < 7**: o `typescript-eslint` e o `@nestjs/swagger` ainda não aceitam o 7.
+- **`conventional-changelog-conventionalcommits` < 10**: o preset 10 quebra as notas de release com o `release-notes-generator` atual (#102).
+
+## Resolvidos
+
+- **[Resolvido em 08/12/2026]** *O README dizia que a galeria estava bloqueada (Sprint 5).* A galeria está em produção, e o README lista `GET /gallery/albums/public`.
+- **[Resolvido em 08/12/2026]** *`GET /events/stats/public` e `GET /gallery/albums/public` não estavam na tabela do README.* Os dois foram incluídos.
+- **[Resolvido em 08/12/2026]** *`prisma/setup-readonly-role.sql` não existia no repositório.* É intencional: o script fica fora do Git (`.gitignore`), porque só o mantenedor cria a role de produção. Quem contribui usa o banco local do Docker, que já cria a role.
+- **[Resolvido em 08/12/2026]** *`SPRINT.md` não existia.* Ele existe na raiz e guarda o histórico das sprints.
+- **[Resolvido em 08/12/2026]** *Nenhum workflow de deploy versionado.* Confirmado: o deploy é pela integração nativa da Vercel com o GitHub. Ver [CI/CD e Deploy](CI-CD-e-Deploy#vercel).
+- **[Resolvido em 08/12/2026]** *`GET /events/:eventoId/tags` respondia 500 com slug.* A rota passou a ser `/events/:slugOrId/tags` e aceita slug ou UUID (#127, v0.0.3).
 
 ## O que **não** é divergência, apesar de parecer
 
-Para não confundir debate futuro, dois pontos que são comportamento **intencional documentado no próprio código**, não bugs:
-
-- `data_evento` como texto livre `"DD/MM/YYYY"` em vez de `DateTime` — decisão deliberada de compatibilidade com dado legado (comentário explícito no `schema.prisma`).
-- `periodo` e `modalidade` como `String` no Prisma em vez de enum nativo, mesmo `periodo` tendo um CHECK CONSTRAINT no banco — decisão deliberada para não divergir de um `prisma db pull` real.
+- `data_evento` como texto livre `"DD/MM/YYYY"` em vez de `DateTime`: decisão deliberada de compatibilidade com dado legado (comentário no `schema.prisma`).
+- `periodo` e `modalidade` como `String` no Prisma em vez de enum nativo, mesmo `periodo` tendo um CHECK CONSTRAINT no banco: decisão deliberada para não divergir de um `prisma db pull` real.
+- Preview de PR na Vercel respondendo 500: intencional, previews de PR não recebem credencial de banco.
 
 ## Como manter esta página útil
 
-Sempre que o código divergir da documentação (README, este wiki, ou o Swagger), registre aqui com: o que a documentação diz, o que o código faz, e o risco prático da divergência — não só "está desatualizado". Quando uma divergência for corrigida (README atualizado, endpoint documentado, etc.), mova o item para o topo com uma nota `[Resolvido em <data>]` em vez de simplesmente apagá-lo, para manter o histórico de o que já foi encontrado e corrigido.
+Sempre que o código divergir da documentação (README, esta wiki ou o Swagger), registre aqui: o que a documentação diz, o que o código faz e o risco prático. Quando for corrigido, mova o item para **Resolvidos** com `[Resolvido em <data>]`, em vez de apagar.

@@ -12,16 +12,16 @@ A aplicação gera sua especificação OpenAPI automaticamente a partir dos deco
 Configurado em `src/app.setup.ts` via `DocumentBuilder`:
 
 - **Título**: "Eventos Café Bugado — Public API"
-- **Descrição**: "API pública read-only de eventos, consumida pelo frontend agendas_eventos. Independente do backendeventos (FastAPI); lê do mesmo Postgres com uma role somente-leitura."
+- **Descrição**: "API pública read-only de eventos, consumida pelo frontend agendas_eventos. Independente do backendeventos (FastAPI); lê do mesmo Postgres com uma role somente-leitura." (`agendas_eventos` e `backendeventos` são os nomes antigos das pastas do frontend [`cafebugado/eventos`](https://github.com/cafebugado/eventos) e da API [`cafebugado/eventosBackend`](https://github.com/cafebugado/eventosBackend).)
 - **Versão**: `1.0`
 
 ## Disponível em produção, de propósito
 
-Ao contrário do padrão comum de só habilitar Swagger em dev, esta API mantém `/docs` **disponível em qualquer ambiente, incluindo produção** — o time precisa acessar a doc real em produção para conferir o comportamento efetivo da API. Isso é compensado por proteção opcional via Basic Auth (abaixo).
+Ao contrário do padrão comum de só habilitar Swagger em dev, esta API mantém `/docs` **disponível em qualquer ambiente, incluindo produção** — o time precisa acessar a doc real em produção para conferir o comportamento efetivo da API. Isso é compensado por proteção opcional via Basic Auth (abaixo). Em produção: <https://v3.api.eventoscafebugado.cafebugado.com.br/docs>.
 
 ## Protegendo `/docs` e `/docs-json` (Basic Auth)
 
-Se **ambas** as variáveis `SWAGGER_USER` e `SWAGGER_PASSWORD` estiverem definidas (ver [Configuração e Setup Local](Configuração-e-Setup-Local#variáveis-de-ambiente)), as duas rotas passam a exigir HTTP Basic Auth. Se **qualquer uma** faltar, a documentação fica **aberta** para qualquer visitante — esse é o comportamento default (inclusive em produção, se as env vars não forem setadas lá).
+Se **ambas** as variáveis `SWAGGER_USER` e `SWAGGER_PASSWORD` estiverem definidas (ver [Configuração e Setup Local](Configuração-e-Setup-Local#variáveis-de-ambiente)), as duas rotas passam a exigir HTTP Basic Auth. Se **qualquer uma** faltar, a documentação fica **aberta** para qualquer visitante — esse é o comportamento default. **Em 08/12/2026, a produção está nesse modo aberto**: as variáveis não estão configuradas na Vercel (item B10 da Sprint 8 em `SPRINT.md`).
 
 Implementação: `src/common/middleware/swagger-basic-auth.middleware.ts` — um middleware **manual**, sem dependência externa (`express-basic-auth` não foi adicionado só para isso). Usa `timingSafeEqual` do Node (`node:crypto`) para comparar usuário/senha, evitando um *timing attack* que revelaria em qual posição a comparação divergiu. Registrado **antes** de `SwaggerModule.setup()` — necessário porque o Express processa middlewares na ordem de registro para o mesmo path.
 
@@ -32,7 +32,9 @@ Coberto por testes dedicados em `test/swagger-auth.e2e-spec.ts`:
 
 ## Por que o Swagger UI é carregado via CDN (jsdelivr), não estático local
 
-`SWAGGER_UI_CDN_BASE = https://cdn.jsdelivr.net/npm/swagger-ui-dist@5.32.8` — a versão precisa bater com a que o `@nestjs/swagger` instalado usa internamente (`node_modules/@nestjs/swagger/package.json`).
+`SWAGGER_UI_CDN_BASE = https://cdn.jsdelivr.net/npm/swagger-ui-dist@5.32.8` (constante `SWAGGER_UI_VERSION` em `src/app.setup.ts`). A versão deveria bater com a que o `@nestjs/swagger` instalado usa internamente (`node_modules/@nestjs/swagger/package.json`).
+
+> ⚠️ Hoje elas **não batem**: o `@nestjs/swagger` 12.1.3 usa o `swagger-ui-dist` **5.35.0**, e o código ainda aponta para o 5.32.8. O `/docs` continua funcionando, mas a UI carregada é mais antiga que a do pacote. Ao atualizar a constante, atualize também a exceção do CSP, que usa a mesma URL. Ver [Débito Técnico e Divergências](Débito-Técnico-e-Divergências).
 
 Motivo: a hospedagem serverless (Vercel) **não serve os assets estáticos do Swagger UI corretamente** — `/docs` carregava o HTML, mas `swagger-ui-bundle.js`/`swagger-ui.css` davam 404 e a página ficava em branco. A correção foi servir esses assets via CDN em vez de estático local (`customCssUrl`/`customJs`/`customfavIcon` no `SwaggerModule.setup`).
 
